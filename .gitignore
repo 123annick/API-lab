@@ -1,0 +1,17 @@
+# Build output and reports (re-created on every run)
+target/
+allure-results/
+allure-report/
+
+# IDE files
+.idea/
+*.iml
+.vscode/
+.classpath
+.project
+.settings/
+
+# OS files
+.DS_Store
+Thumbs.db
+.allure/
