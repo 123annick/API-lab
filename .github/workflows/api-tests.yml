@@ -1,0 +1,90 @@
+# ---------------------------------------------------------------
+# CI/CD pipeline: every push or pull request to main automatically
+#   1. runs all API tests with Maven,
+#   2. builds the Allure report and saves it as a download,
+#   3. publishes the report to GitHub Pages (pushes to main only),
+#   4. builds the Docker image and runs the tests inside it.
+# ---------------------------------------------------------------
+name: API Tests
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+  workflow_dispatch:        # adds a "Run workflow" button on GitHub
+  schedule:
+    - cron: "0 6 * * 1"     # also every Monday 06:00 UTC, to catch API changes
+
+permissions:
+  contents: write           # needed to publish the report to the gh-pages branch
+
+jobs:
+  test:
+    name: Run tests and build Allure report
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out the code
+        uses: actions/checkout@v4
+
+      - name: Install Java 17 (with Maven cache)
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+          cache: maven
+
+      - name: Run the API tests
+        run: mvn -B clean test
+
+      - name: Build the Allure HTML report
+        if: always()        # build the report even when a test fails
+        run: mvn -B allure:report
+
+      - name: Save the report as a downloadable artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: allure-report
+          path: target/site/allure-maven-plugin
+          retention-days: 30
+
+      - name: Save raw test results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-results
+          path: |
+            target/allure-results
+            target/surefire-reports
+          retention-days: 30
+
+      - name: Publish report to GitHub Pages
+        if: always() && github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: peaceiris/actions-gh-pages@v4
+        with:
+          github_token: ${{ secrets.GITHUB_TOKEN }}
+          publish_dir: target/site/allure-maven-plugin
+          publish_branch: gh-pages
+
+  docker:
+    name: Build Docker image and run tests in a container
+    runs-on: ubuntu-latest
+    needs: test
+    steps:
+      - name: Check out the code
+        uses: actions/checkout@v4
+
+      - name: Build the Docker image
+        run: docker build -t api-testing-rest-assured:latest .
+
+      - name: Run the tests inside the container
+        run: docker run --rm -v "${{ github.workspace }}/target:/app/target" api-testing-rest-assured:latest
+
+      - name: Save the container's report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: allure-report-docker
+          path: target/site/allure-maven-plugin
+          retention-days: 30
