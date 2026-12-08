@@ -1,0 +1,29 @@
+<div>PUT to https://jsonplaceholder.typicode.com/posts/9999</div>
+
+    <h4>Body</h4>
+    <div>
+    <pre class="preformated-text">
+{
+    &quot;title&quot;: &quot;Ghost post&quot;,
+    &quot;body&quot;: &quot;Should not be saved&quot;,
+    &quot;userId&quot;: 1
+}    </pre>
+    </div>
+
+    <h4>Headers</h4>
+    <div>
+            <div>Accept: application/json, application/javascript, text/javascript, text/json</div>
+            <div>Content-Type: application/json</div>
+    </div>
+
+
+
+    <h4>Curl</h4>
+    <div>
+        curl -v -X PUT &#39;https://jsonplaceholder.typicode.com/posts/9999&#39; -H &#39;Accept: application/json, application/javascript, text/javascript, text/json&#39; -H &#39;Content-Type: application/json&#39; -d &#39;{
+    &quot;title&quot;: &quot;Ghost post&quot;,
+    &quot;body&quot;: &quot;Should not be saved&quot;,
+    &quot;userId&quot;: 1
+}&#39;
+    </div>
+
