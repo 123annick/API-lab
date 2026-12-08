@@ -3,7 +3,8 @@
 #   1. runs all API tests with Maven,
 #   2. builds the Allure report and saves it as a download,
 #   3. publishes the report to GitHub Pages (pushes to main only),
-#   4. builds the Docker image and runs the tests inside it.
+#   4. builds the Docker image and runs the tests inside it,
+#   5. sends the result by email and to a Slack channel.
 # ---------------------------------------------------------------
 name: API Tests
 
@@ -23,6 +24,12 @@ jobs:
   test:
     name: Run tests and build Allure report
     runs-on: ubuntu-latest
+    outputs:                # numbers passed on to the notify job
+      total: ${{ steps.summary.outputs.total }}
+      passed: ${{ steps.summary.outputs.passed }}
+      failed: ${{ steps.summary.outputs.failed }}
+      skipped: ${{ steps.summary.outputs.skipped }}
+      failures: ${{ steps.summary.outputs.failures }}
     steps:
       - name: Check out the code
         uses: actions/checkout@v4
@@ -36,6 +43,80 @@ jobs:
 
       - name: Run the API tests
         run: mvn -B clean test
+
+      - name: Analyse test results (counts + reasons for failures)
+        id: summary
+        if: always()
+        shell: python
+        run: |
+          import glob, json, os, re
+          import xml.etree.ElementTree as ET
+
+          def readable(method):
+              # getSinglePost(int)[2] -> "Get single post [2]"
+              base = re.sub(r"\(.*?\)", "", method)
+              idx = re.search(r"\[(\d+)\]$", base)
+              base = re.sub(r"\[\d+\]$", "", base)
+              words = re.sub(r"(?<!^)(?=[A-Z])", " ", base).lower().capitalize()
+              return words + (f" (run {idx.group(1)})" if idx else "")
+
+          def group(classname):
+              # com.lab.api.tests.GetRequestTests -> "GET"
+              short = classname.split(".")[-1].replace("RequestTests", "")
+              return short.upper()
+
+          def explain(kind, message):
+              m = message or ""
+              low = m.lower()
+              if any(k in kind for k in ("UnknownHost", "Connect", "SocketTimeout", "SSL")) or "timed out" in low:
+                  return "Could not reach the API. It may be down, or the network failed."
+              if "status code" in low:
+                  return "The API returned a different status code than expected."
+              if "schema" in low:
+                  return "The response no longer has the expected structure (a field is missing, renamed or has the wrong type)."
+              if "response time" in low:
+                  return "The API answered too slowly."
+              if "content-type" in low or "header" in low:
+                  return "A response header (e.g. Content-Type) was not what we expected."
+              if "json path" in low or "expected" in low:
+                  return "The response contains a different value than expected."
+              return "The test hit an unexpected error. See the details in the Allure report."
+
+          def short(message):
+              lines = [l.strip() for l in (message or "").splitlines()]
+              lines = [l for l in lines if l and not re.match(r"^\d+ expectations? failed\.?$", l)]
+              text = " ".join(lines)
+              return (text[:220] + "...") if len(text) > 220 else text
+
+          total = failed = skipped = 0
+          failures = []
+          for f in sorted(glob.glob("target/surefire-reports/TEST-*.xml")):
+              root = ET.parse(f).getroot()
+              for case in root.iter("testcase"):
+                  total += 1
+                  if case.find("skipped") is not None:
+                      skipped += 1
+                      continue
+                  bad = case.find("failure")
+                  if bad is None:
+                      bad = case.find("error")
+                  if bad is not None:
+                      failed += 1
+                      text_lines = (bad.text or "").strip().splitlines()
+                      msg = bad.get("message") or (text_lines[0] if text_lines else "")
+                      failures.append({
+                          "test": f'{group(case.get("classname", ""))} - {readable(case.get("name", ""))}',
+                          "why": explain(bad.get("type", ""), msg),
+                          "detail": short(msg),
+                      })
+
+          passed = total - failed - skipped
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
+              out.write(f"total={total}\npassed={passed}\nfailed={failed}\nskipped={skipped}\n")
+              out.write("failures=" + json.dumps(failures, ensure_ascii=False) + "\n")
+          print(f"Tests: {total}, passed: {passed}, failed: {failed}, skipped: {skipped}")
+          for x in failures:
+              print(f"FAILED {x['test']}: {x['why']} | {x['detail']}")
 
       - name: Build the Allure HTML report
         if: always()        # build the report even when a test fails
@@ -88,3 +169,124 @@ jobs:
           name: allure-report-docker
           path: target/site/allure-maven-plugin
           retention-days: 30
+
+  notify:
+    name: Send email and Slack notifications
+    runs-on: ubuntu-latest
+    needs: [ test, docker ]
+    if: always()            # notify on success AND on failure
+    steps:
+      - name: Build the notification message
+        id: msg
+        shell: python
+        env:
+          TEST_RESULT: ${{ needs.test.result }}
+          DOCKER_RESULT: ${{ needs.docker.result }}
+          TOTAL: ${{ needs.test.outputs.total }}
+          PASSED: ${{ needs.test.outputs.passed }}
+          FAILED: ${{ needs.test.outputs.failed }}
+          SKIPPED: ${{ needs.test.outputs.skipped }}
+          FAILURES: ${{ needs.test.outputs.failures }}
+          REPO: ${{ github.repository }}
+          BRANCH: ${{ github.ref_name }}
+          ACTOR: ${{ github.actor }}
+          EVENT: ${{ github.event_name }}
+          COMMIT_MSG: ${{ github.event.head_commit.message || github.sha }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          REPORT_URL: https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}/
+        run: |
+          import html, json, os
+          e = os.environ
+          ok = e["TEST_RESULT"] == "success" and e["DOCKER_RESULT"] == "success"
+          icon, result = ("✅", "PASSED") if ok else ("❌", "FAILED")
+          total = e.get("TOTAL") or "0"
+          failures = json.loads(e.get("FAILURES") or "[]")
+
+          # Plain-English reasons for failures that are NOT individual test failures
+          reasons = []
+          if e["TEST_RESULT"] == "cancelled" or e["DOCKER_RESULT"] == "cancelled":
+              reasons.append("The run was cancelled before it finished.")
+          if e["TEST_RESULT"] == "failure" and not failures:
+              if total == "0":
+                  reasons.append("The build broke before any test could run (the code did not compile, or libraries could not be downloaded). Open the pipeline run and check the 'Run the API tests' step.")
+              else:
+                  reasons.append("All tests passed, but a later step failed (building or publishing the Allure report). Open the pipeline run to see which step is red.")
+          if e["DOCKER_RESULT"] == "failure":
+              reasons.append("The tests passed on GitHub, but the Docker job failed: the image did not build, or the tests failed inside the container. Open the 'Build Docker image' job in the pipeline run.")
+          if e["DOCKER_RESULT"] == "skipped" and e["TEST_RESULT"] != "success":
+              reasons.append("The Docker job was skipped because the test job did not pass.")
+
+          shown, extra = failures[:10], len(failures) - 10
+
+          # ---- Slack text ----  (Slack treats < > & as special, so escape them)
+          sl = lambda t: str(t).replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+          lines = [f"{icon} *API Tests {result}* – {e['REPO']}",
+                   f"*Tests:* {total} total · {e.get('PASSED') or 0} passed · {e.get('FAILED') or 0} failed · {e.get('SKIPPED') or 0} skipped",
+                   f"*Branch:* {e['BRANCH']} · *Triggered by:* {e['ACTOR']} ({e['EVENT']})",
+                   f"*Commit:* {sl(e['COMMIT_MSG'].splitlines()[0])}"]
+          if shown:
+              lines.append("")
+              lines.append("*Why it failed:*")
+              for x in shown:
+                  lines.append(f"• *{sl(x['test'])}* – {sl(x['why'])}")
+                  if x["detail"]:
+                      lines.append(f"     _{sl(x['detail'])}_")
+              if extra > 0:
+                  lines.append(f"…and {extra} more failed test(s). See the Allure report.")
+          if reasons:
+              lines.append("")
+              lines.append("*What went wrong:*")
+              lines += [f"• {r}" for r in reasons]
+          lines.append("")
+          lines.append(f"<{e['RUN_URL']}|Open the pipeline run> · <{e['REPORT_URL']}|Open the Allure report>")
+          with open("slack.json", "w", encoding="utf-8") as fh:
+              json.dump({"text": "\n".join(lines)}, fh, ensure_ascii=False)
+
+          # ---- Email HTML ----
+          h = html.escape
+          rows = "".join(f"<tr><td><b>{h(k)}</b></td><td>{h(str(v))}</td></tr>" for k, v in [
+              ("Repository", e["REPO"]), ("Branch", e["BRANCH"]),
+              ("Triggered by", f"{e['ACTOR']} ({e['EVENT']})"), ("Commit", e["COMMIT_MSG"].splitlines()[0]),
+              ("Total tests", total), ("Passed", e.get("PASSED") or 0),
+              ("Failed", e.get("FAILED") or 0), ("Skipped", e.get("SKIPPED") or 0)])
+          body = [f"<h2>{icon} API Tests {result}</h2>",
+                  f'<table cellpadding="6" style="border-collapse:collapse">{rows}</table>']
+          if shown:
+              body.append("<h3>Why it failed</h3><ol>")
+              for x in shown:
+                  detail = f'<br><small style="color:#666">{h(x["detail"])}</small>' if x["detail"] else ""
+                  body.append(f"<li><b>{h(x['test'])}</b> – {h(x['why'])}{detail}</li>")
+              body.append("</ol>")
+              if extra > 0:
+                  body.append(f"<p>…and {extra} more failed test(s). See the Allure report.</p>")
+          if reasons:
+              body.append("<h3>What went wrong</h3><ul>" + "".join(f"<li>{h(r)}</li>" for r in reasons) + "</ul>")
+          body.append(f'<p><a href="{e["RUN_URL"]}">Open the pipeline run</a> &middot; '
+                      f'<a href="{e["REPORT_URL"]}">Open the Allure report</a></p>')
+          html_body = "\n".join(body)
+
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
+              out.write(f"icon={icon}\nresult={result}\n")
+              out.write("html<<EOF_HTML\n" + html_body + "\nEOF_HTML\n")
+          print("\n".join(lines))
+
+      - name: Send Slack message
+        continue-on-error: true   # a Slack problem must not stop the email
+        env:
+          SLACK_WEBHOOK_URL: ${{ secrets.SLACK_WEBHOOK_URL }}
+        run: |
+          curl -sS -f -X POST -H 'Content-Type: application/json' --data @slack.json "$SLACK_WEBHOOK_URL"
+
+      - name: Send email
+        continue-on-error: true   # an email problem must not hide the Slack result
+        uses: dawidd6/action-send-mail@v3
+        with:
+          server_address: smtp.gmail.com
+          server_port: 465
+          secure: true
+          username: ${{ secrets.MAIL_USERNAME }}
+          password: ${{ secrets.MAIL_PASSWORD }}
+          from: API Test Pipeline <${{ secrets.MAIL_USERNAME }}>
+          to: ${{ secrets.MAIL_TO }}
+          subject: "${{ steps.msg.outputs.icon }} API Tests ${{ steps.msg.outputs.result }} – ${{ github.repository }} (run #${{ github.run_number }})"
+          html_body: ${{ steps.msg.outputs.html }}
