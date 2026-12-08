@@ -1,0 +1,8 @@
+# Shortcut: "docker compose up --build" builds the image, runs the tests,
+# and copies results + the HTML report into ./target on your computer.
+services:
+  api-tests:
+    build: .
+    image: api-testing-rest-assured:latest
+    volumes:
+      - ./target:/app/target
