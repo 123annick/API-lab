@@ -45,7 +45,7 @@ Every significant run, in date order. Runs with failures are kept on purpose: th
 | 9 Dec 2026, 11:23 | Docker container | ❌ 18 / 19 passed | 1 min 8 s | TC-DEL-01 failed the response-time check: 6 300 ms against a 5 000 ms limit (see FW-01) |
 | 9 Dec 2026, 11:41 | Local – Windows 11 (after warm-up fix) | ❌ 18 / 19 passed | 57.2 s | TC-GET-04 failed the response-time check: 5 685 ms against a 5 000 ms limit (see FW-02) |
 | 9 Dec 2026 | Local and Docker (after final fix) | ✅ 19 / 19 passed | [fill in] | 10 s limit, warm-up request and connection reuse in place |
-| 9 Dec 2026 | GitHub Actions CI (after final fix) | ✅ 19 / 19 passed | [fill in] | [fill in run number from the Actions tab] |
+| 9 Dec 2026 | GitHub Actions CI (after final fix) | ✅ 19 / 19 passed | [fill in] | [# 7] |
 
 ## 4. Results by Feature and Severity
 
@@ -121,7 +121,7 @@ How the automatic pipeline and the team notifications performed.
 | Email notification | ✅ Received at the reviewer-requested address after every run (verified 8 Dec: "API Tests PASSED", 19 / 19) | Results reach people outside GitHub |
 | Slack notification | ✅ Message posted to #api-tests after every run (verified 8 Dec) | The team sees results where it already talks |
 | Failure explanation | On failure, both messages list each failed test with a plain-English reason (e.g. "The API returned a different status code than expected") and the exact error, plus reasons for build or Docker failures | People know why it failed, not just that it failed |
-| Deliberate-failure demo | [fill in after the demo: date, run number, which test was made to fail, and what the email and Slack messages said] | Proof that the failure explanation works |
+| Deliberate-failure demo | ✅ Done 9 Dec 2026 (run #6): TC-GET-02 was changed to expect 201 instead of 200. The email and Slack messages reported "API Tests FAILED – 19 total · 18 passed · 1 failed" and explained: "GET - Get single post – The API returned a different status code than expected. Expected status code <201> but was <200>." The change was then reverted and the next run passed 19 / 19
 
 ## 8. Deviations from the Test Plan
 
@@ -171,9 +171,7 @@ Where to find proof of each result.
 | CI runs and downloadable reports | https://github.com/123annick/API-lab/actions |
 | Source code, schemas, Docker and pipeline files | https://github.com/123annick/API-lab |
 | Commit history (project built in stages) | `git log` / the repository's Commits page |
-| Screenshots – local Maven run and Allure report (Overview, Suites, Behaviors, Graphs) | [attach] |
-| Screenshots – Docker image, container logs (passing and failing runs) | [attach] |
-| Screenshots – GitHub Actions run, email and Slack notifications (passing and failing) | [attach] |
+| Screenshots | Not included – all results can be checked live in the Allure report and the GitHub Actions run history above. Screenshots of the email and Slack notifications are available on request |
 
 ## 12. Conclusion & Approvals
 
