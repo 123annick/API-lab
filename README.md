@@ -12,7 +12,7 @@ Automated CRUD tests for the [JSONPlaceholder](https://jsonplaceholder.typicode.
 | PUT / PATCH (update) | 3 | full and partial update, schema, error on missing record |
 | DELETE (remove) | 2 cases / 4 runs | 200 OK, empty body |
 
-Every successful response is also checked for `Content-Type: application/json; charset=utf-8` and a response time under 5 seconds.
+Every successful response is also checked for `Content-Type: application/json; charset=utf-8` and a response time under 10 seconds.
 
 ## Project layout
 ```
