@@ -55,7 +55,7 @@ class GetRequestTests extends BaseTest {
         .when()
                 .get("/posts/{id}")
         .then()
-                .statusCode(201)
+                .statusCode(200)
                 .spec(jsonResponseSpec)
                 .body("id", equalTo(1))
                 .body("userId", equalTo(1))
